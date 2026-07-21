@@ -24,11 +24,10 @@ def _wall(job, natural_id="w-0", **kw) -> models.Wall:
     return models.Wall(**defaults)
 
 
-def test_foreign_key_rejects_orphan_opening(session):
-    # An opening pointing at a non-existent wall id violates the FK.
+async def test_foreign_key_rejects_orphan_opening(session):
     job = _job()
     session.add(job)
-    session.flush()
+    await session.flush()
     session.add(
         models.Opening(
             job=job, natural_id="win-0", host_wall_id=999999, type="window",
@@ -36,14 +35,14 @@ def test_foreign_key_rejects_orphan_opening(session):
         )
     )
     with pytest.raises(IntegrityError):
-        session.flush()
+        await session.flush()
 
 
-def test_check_rejects_panel_over_transport_length(session):
+async def test_check_rejects_panel_over_transport_length(session):
     job = _job()
     wall = _wall(job)
     session.add_all([job, wall])
-    session.flush()
+    await session.flush()
     # panel.schema.json caps length at 3700mm; the DB CHECK mirrors it.
     session.add(
         models.Panel(
@@ -53,39 +52,39 @@ def test_check_rejects_panel_over_transport_length(session):
         )
     )
     with pytest.raises(IntegrityError):
-        session.flush()
+        await session.flush()
 
 
-def test_check_rejects_thin_wall(session):
+async def test_check_rejects_thin_wall(session):
     job = _job()
     session.add(job)
-    session.flush()
+    await session.flush()
     session.add(_wall(job, thickness=0.5))
     with pytest.raises(IntegrityError):
-        session.flush()
+        await session.flush()
 
 
-def test_unique_wall_natural_id_per_job(session):
+async def test_unique_wall_natural_id_per_job(session):
     job = _job()
     session.add(job)
-    session.flush()
+    await session.flush()
     session.add_all([_wall(job, "dup"), _wall(job, "dup")])
     with pytest.raises(IntegrityError):
-        session.flush()
+        await session.flush()
 
 
-def test_same_natural_id_allowed_across_jobs(session):
+async def test_same_natural_id_allowed_across_jobs(session):
     # natural ids embed the plan and repeat across jobs (e.g. retries); uniqueness is
     # per job, so the same natural_id in two jobs is fine.
     job_a, job_b = _job(), _job()
     session.add_all([job_a, job_b])
-    session.flush()
+    await session.flush()
     session.add_all([_wall(job_a, "w-0"), _wall(job_b, "w-0")])
-    session.flush()  # no error
-    assert session.scalar(select(func.count()).select_from(models.Wall)) == 2
+    await session.flush()  # no error
+    assert await session.scalar(select(func.count()).select_from(models.Wall)) == 2
 
 
-def test_delete_job_cascades_to_projection(session):
+async def test_delete_job_cascades_to_projection(session):
     job = _job()
     wall = _wall(job)
     session.add_all([job, wall])
@@ -95,18 +94,18 @@ def test_delete_job_cascades_to_projection(session):
             position=100, width=800, height=1200, schema_version="0.1.0",
         )
     )
-    session.flush()
+    await session.flush()
     job_id = job.id
-    session.delete(job)
-    session.flush()
-    walls_left = session.scalar(
+    await session.delete(job)
+    await session.flush()
+    walls_left = await session.scalar(
         select(func.count()).select_from(models.Wall).where(models.Wall.job_id == job_id)
     )
     assert walls_left == 0
-    assert session.scalar(select(func.count()).select_from(models.Opening)) == 0
+    assert await session.scalar(select(func.count()).select_from(models.Opening)) == 0
 
 
-def test_sequence_step_dep_rejects_self_edge(session):
+async def test_sequence_step_dep_rejects_self_edge(session):
     job = _job()
     wall = _wall(job)
     panel = models.Panel(
@@ -117,7 +116,7 @@ def test_sequence_step_dep_rejects_self_edge(session):
     seq = models.Sequence(job=job, level="panel", panel=None, schema_version="0.1.0")
     step = models.SequenceStep(sequence=seq, step_order=0, target_id="p-0", action="erect_panel")
     session.add_all([job, wall, panel, seq, step])
-    session.flush()
+    await session.flush()
     session.add(models.SequenceStepDep(step_id=step.id, predecessor_step_id=step.id))
     with pytest.raises(IntegrityError):
-        session.flush()
+        await session.flush()

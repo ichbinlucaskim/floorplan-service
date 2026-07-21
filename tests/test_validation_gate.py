@@ -20,16 +20,16 @@ def _job() -> models.Job:
     )
 
 
-def test_valid_run_projects(session, pristine_run):
+async def test_valid_run_projects(session, pristine_run):
     out_dir, summary = pristine_run
     job = _job()
-    ingest.project_run(session, job, out_dir, summary)
-    session.commit()
-    assert session.scalar(select(func.count()).select_from(models.Job)) == 1
-    assert session.scalar(select(func.count()).select_from(models.Wall)) == summary["walls"]
+    await ingest.project_run(session, job, out_dir, summary)
+    await session.commit()
+    assert await session.scalar(select(func.count()).select_from(models.Job)) == 1
+    assert await session.scalar(select(func.count()).select_from(models.Wall)) == summary["walls"]
 
 
-def test_invalid_artifact_blocks_projection_entirely(session, pristine_run, tmp_path):
+async def test_invalid_artifact_blocks_projection_entirely(session, pristine_run, tmp_path):
     src, summary = pristine_run
     # Copy the pristine run, then corrupt one wall so it fails wall.schema.json.
     corrupt = tmp_path / "pipeline-000"
@@ -40,9 +40,9 @@ def test_invalid_artifact_blocks_projection_entirely(session, pristine_run, tmp_
 
     job = _job()
     with pytest.raises(ValidationError):
-        ingest.project_run(session, job, corrupt, summary)
-    session.rollback()
+        await ingest.project_run(session, job, corrupt, summary)
+    await session.rollback()
 
     # The gate ran before any insert: nothing landed, not even the job row.
-    assert session.scalar(select(func.count()).select_from(models.Job)) == 0
-    assert session.scalar(select(func.count()).select_from(models.Wall)) == 0
+    assert await session.scalar(select(func.count()).select_from(models.Job)) == 0
+    assert await session.scalar(select(func.count()).select_from(models.Wall)) == 0

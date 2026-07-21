@@ -1,24 +1,34 @@
-"""Engine and session factory, built from the configured DATABASE_URL."""
+"""Async engine and session factory, built from the configured DATABASE_URL.
+
+SQLAlchemy 2.0 asyncio API. ``expire_on_commit`` is False because, per the SQLAlchemy
+asyncio docs, commit would otherwise expire all attributes and a subsequent attribute
+access would trigger implicit IO (not allowed without an await under asyncio).
+https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html
+"""
 from __future__ import annotations
 
-from sqlalchemy import Engine, create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from ..config import get_settings
 
-_engine: Engine | None = None
-_Session: sessionmaker[Session] | None = None
+_engine: AsyncEngine | None = None
+_Session: async_sessionmaker[AsyncSession] | None = None
 
 
-def get_engine() -> Engine:
+def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
-        _engine = create_engine(get_settings().database_url, future=True)
+        _engine = create_async_engine(get_settings().database_url)
     return _engine
 
 
-def get_sessionmaker() -> sessionmaker[Session]:
+def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
     global _Session
     if _Session is None:
-        _Session = sessionmaker(bind=get_engine(), expire_on_commit=False, future=True)
+        _Session = async_sessionmaker(get_engine(), expire_on_commit=False)
     return _Session

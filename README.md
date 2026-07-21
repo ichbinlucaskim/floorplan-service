@@ -69,7 +69,7 @@ already paid across this portfolio and is worth the isolation.
 
 Persistence layer implemented (Stage 3). The package has:
 
-- a PostgreSQL relational read-model (SQLAlchemy 2.0 models) of the pipeline's
+- a PostgreSQL relational read-model (SQLAlchemy 2.0 async models) of the pipeline's
   validated artifacts: `jobs`, `artifacts` (file ref + sha256), `run_skips`,
   `validation_errors`, the normalized wall / opening / panel / member projection,
   and the assembly-sequence DAG edge table. The hierarchical artifact ids become

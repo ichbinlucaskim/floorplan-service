@@ -1,15 +1,20 @@
-"""Alembic environment.
+"""Alembic environment (async).
 
-The database URL comes from the service settings (the DATABASE_URL env var), not
-from alembic.ini, so migrations run against the same database the app uses in every
-environment. target_metadata is the models' metadata, so ``alembic revision
---autogenerate`` diffs the ORM against the live database.
+Runs migrations through the async engine (SQLAlchemy 2.0 asyncio). The database URL
+comes from the service settings (the DATABASE_URL env var), not alembic.ini, so
+migrations run against the same database the app uses. ``target_metadata`` is the
+models' metadata, which carries the naming convention (Alembic reaches the convention
+through this parameter, per the Alembic naming docs), so autogenerate diffs the ORM
+against the live database with deterministic constraint names.
 """
 from __future__ import annotations
 
+import asyncio
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import pool
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 from floorplan_service.config import get_settings
@@ -38,21 +43,30 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def run_migrations_online() -> None:
-    connectable = engine_from_config(
+def do_run_migrations(connection: Connection) -> None:
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        compare_server_default=True,
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+async def run_async_migrations() -> None:
+    connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            compare_type=True,
-            compare_server_default=True,
-        )
-        with context.begin_transaction():
-            context.run_migrations()
+    async with connectable.connect() as connection:
+        await connection.run_sync(do_run_migrations)
+    await connectable.dispose()
+
+
+def run_migrations_online() -> None:
+    asyncio.run(run_async_migrations())
 
 
 if context.is_offline_mode():

@@ -6,20 +6,17 @@ validation passes (see ``floorplan_service.ingest``). The hierarchical artifact 
 (``plan-008557-wall-000-panel-000-m001``) that encode parentage as soft strings are
 turned into real foreign keys here.
 
-Layout, top down:
-  jobs
-   |-- artifacts                 (file ref + sha256; bytes authoritative)
-   |-- run_skips                 (the pipeline's {stage, id, reason} records)
-   |-- validation_errors         (schema + full-profile IFC failures)
-   |-- walls
-   |    |-- openings             (FK host_wall)
-   |    |-- panels               (FK parent_wall)
-   |         |-- panel_openings  (M2M panel <-> opening)
-   |         |-- framings (1:1)  -> members
-   |         |-- boms (1:1)      -> bom_items
-   |-- sequences                 (panel-level per job; member-level per panel)
-        |-- sequence_steps
-             |-- sequence_step_deps   (DAG edges, self-referential)
+Constraint and index names come from the naming convention on ``Base.metadata``
+(see base.py). Single-column indexes and unique constraints are left unnamed so the
+convention names them; CHECK constraints carry an explicit short ``name=`` (the ``ck``
+template needs it); the two partial unique indexes and the one composite index carry
+explicit names because they would otherwise collide with a same-leading-column index.
+
+Relationships use ``lazy="raise_on_sql"`` so an accidental lazy load raises instead of
+emitting implicit IO under asyncio, and cascade-delete collections use
+``passive_deletes=True`` so a parent delete relies on the database ON DELETE CASCADE
+rather than loading children (SQLAlchemy asyncio guidance,
+https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html).
 """
 from __future__ import annotations
 
@@ -48,18 +45,24 @@ from sqlalchemy.types import Uuid
 from . import enums
 from .base import Base
 
+# Reused relationship kwargs: never emit implicit lazy IO under asyncio.
+_RAISE = {"lazy": "raise_on_sql"}
+# Collections whose children are removed by the database ON DELETE CASCADE.
+_CASCADE = {"lazy": "raise_on_sql", "cascade": "all, delete-orphan", "passive_deletes": True}
+
 
 class Job(Base):
     __tablename__ = "jobs"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    plan_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(enums.job_status, nullable=False, default="pending")
+    plan_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(
+        enums.job_status, nullable=False, default="pending", index=True
+    )
     input_kind: Mapped[str] = mapped_column(enums.input_kind, nullable=False)
     input_ref: Mapped[str | None] = mapped_column(String(256))
     config: Mapped[dict] = mapped_column(JSONB, nullable=False)
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
-    # Denormalized summary counts, so the job list endpoint needs no joins.
     rooms_count: Mapped[int | None] = mapped_column(Integer)
     walls_count: Mapped[int | None] = mapped_column(Integer)
     panels_count: Mapped[int | None] = mapped_column(Integer)
@@ -67,35 +70,25 @@ class Job(Base):
     framing_members_count: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    artifacts: Mapped[list[Artifact]] = relationship(
-        back_populates="job", cascade="all, delete-orphan"
-    )
-    walls: Mapped[list[Wall]] = relationship(back_populates="job", cascade="all, delete-orphan")
-    panels: Mapped[list[Panel]] = relationship(back_populates="job", cascade="all, delete-orphan")
-    openings: Mapped[list[Opening]] = relationship(
-        back_populates="job", cascade="all, delete-orphan"
-    )
-    sequences: Mapped[list[Sequence]] = relationship(
-        back_populates="job", cascade="all, delete-orphan"
-    )
-    skips: Mapped[list[RunSkip]] = relationship(back_populates="job", cascade="all, delete-orphan")
+    artifacts: Mapped[list[Artifact]] = relationship(back_populates="job", **_CASCADE)
+    walls: Mapped[list[Wall]] = relationship(back_populates="job", **_CASCADE)
+    panels: Mapped[list[Panel]] = relationship(back_populates="job", **_CASCADE)
+    openings: Mapped[list[Opening]] = relationship(back_populates="job", **_CASCADE)
+    sequences: Mapped[list[Sequence]] = relationship(back_populates="job", **_CASCADE)
+    skips: Mapped[list[RunSkip]] = relationship(back_populates="job", **_CASCADE)
     validation_errors: Mapped[list[ValidationError]] = relationship(
-        back_populates="job", cascade="all, delete-orphan"
+        back_populates="job", **_CASCADE
     )
 
     __table_args__ = (
         CheckConstraint(
             "finished_at IS NULL OR finished_at >= created_at", name="finish_after_start"
         ),
-        # GET /jobs?status=&plan_id= listing, newest first.
-        Index("ix_jobs_status", "status"),
-        Index("ix_jobs_plan_id", "plan_id"),
-        Index("ix_jobs_created_at", "created_at"),
     )
 
 
@@ -107,7 +100,7 @@ class Artifact(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     kind: Mapped[str] = mapped_column(enums.artifact_kind, nullable=False)
     path: Mapped[str] = mapped_column(Text, nullable=False)
@@ -119,12 +112,11 @@ class Artifact(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
-    job: Mapped[Job] = relationship(back_populates="artifacts")
+    job: Mapped[Job] = relationship(back_populates="artifacts", **_RAISE)
 
     __table_args__ = (
         CheckConstraint("byte_size >= 0", name="byte_size_nonneg"),
-        UniqueConstraint("job_id", "kind", name="one_artifact_per_kind"),
-        Index("ix_artifacts_job_id", "job_id"),
+        UniqueConstraint("job_id", "kind"),
     )
 
 
@@ -133,7 +125,7 @@ class Wall(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     natural_id: Mapped[str] = mapped_column(String(128), nullable=False)
     start_x: Mapped[float] = mapped_column(Float, nullable=False)
@@ -144,23 +136,18 @@ class Wall(Base):
     type: Mapped[str] = mapped_column(enums.wall_type, nullable=False)
     load_bearing: Mapped[bool] = mapped_column(Boolean, nullable=False)
     # Rooms are referenced by label but have no schema/identity in the contract set,
-    # so they stay a text[] rather than a fabricated table. hosted_openings is the
-    # reverse of openings.host_wall_id and is queried, not stored.
+    # so they stay a text[]. hosted_openings is the reverse of openings.host_wall_id
+    # and is queried, not stored.
     adjacent_rooms: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
 
-    job: Mapped[Job] = relationship(back_populates="walls")
-    openings: Mapped[list[Opening]] = relationship(
-        back_populates="host_wall", cascade="all, delete-orphan"
-    )
-    panels: Mapped[list[Panel]] = relationship(
-        back_populates="parent_wall", cascade="all, delete-orphan"
-    )
+    job: Mapped[Job] = relationship(back_populates="walls", **_RAISE)
+    openings: Mapped[list[Opening]] = relationship(back_populates="host_wall", **_CASCADE)
+    panels: Mapped[list[Panel]] = relationship(back_populates="parent_wall", **_CASCADE)
 
     __table_args__ = (
         CheckConstraint("thickness >= 1", name="thickness_min"),
-        UniqueConstraint("job_id", "natural_id", name="wall_natural_id_per_job"),
-        Index("ix_walls_job_id", "job_id"),
+        UniqueConstraint("job_id", "natural_id"),
     )
 
 
@@ -169,11 +156,11 @@ class Opening(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     natural_id: Mapped[str] = mapped_column(String(128), nullable=False)
     host_wall_id: Mapped[int] = mapped_column(
-        ForeignKey("walls.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("walls.id", ondelete="CASCADE"), nullable=False, index=True
     )
     type: Mapped[str] = mapped_column(enums.opening_type, nullable=False)
     position: Mapped[float] = mapped_column(Float, nullable=False)
@@ -182,19 +169,17 @@ class Opening(Base):
     swing_direction: Mapped[str | None] = mapped_column(enums.swing_direction)
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
 
-    job: Mapped[Job] = relationship(back_populates="openings")
-    host_wall: Mapped[Wall] = relationship(back_populates="openings")
+    job: Mapped[Job] = relationship(back_populates="openings", **_RAISE)
+    host_wall: Mapped[Wall] = relationship(back_populates="openings", **_RAISE)
     panels: Mapped[list[Panel]] = relationship(
-        secondary="panel_openings", back_populates="openings"
+        secondary="panel_openings", back_populates="openings", **_RAISE
     )
 
     __table_args__ = (
         CheckConstraint("position >= 0", name="position_nonneg"),
         CheckConstraint("width >= 1", name="width_min"),
         CheckConstraint("height >= 1", name="height_min"),
-        UniqueConstraint("job_id", "natural_id", name="opening_natural_id_per_job"),
-        Index("ix_openings_job_id", "job_id"),
-        Index("ix_openings_host_wall_id", "host_wall_id"),
+        UniqueConstraint("job_id", "natural_id"),
     )
 
 
@@ -203,11 +188,11 @@ class Panel(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     natural_id: Mapped[str] = mapped_column(String(128), nullable=False)
     parent_wall_id: Mapped[int] = mapped_column(
-        ForeignKey("walls.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("walls.id", ondelete="CASCADE"), nullable=False, index=True
     )
     start_x: Mapped[float] = mapped_column(Float, nullable=False)
     start_y: Mapped[float] = mapped_column(Float, nullable=False)
@@ -219,25 +204,21 @@ class Panel(Base):
     load_bearing: Mapped[bool] = mapped_column(Boolean, nullable=False)
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
 
-    job: Mapped[Job] = relationship(back_populates="panels")
-    parent_wall: Mapped[Wall] = relationship(back_populates="panels")
+    job: Mapped[Job] = relationship(back_populates="panels", **_RAISE)
+    parent_wall: Mapped[Wall] = relationship(back_populates="panels", **_RAISE)
     openings: Mapped[list[Opening]] = relationship(
-        secondary="panel_openings", back_populates="panels"
+        secondary="panel_openings", back_populates="panels", **_RAISE
     )
     framing: Mapped[Framing | None] = relationship(
-        back_populates="panel", cascade="all, delete-orphan", uselist=False
+        back_populates="panel", uselist=False, **_CASCADE
     )
-    bom: Mapped[Bom | None] = relationship(
-        back_populates="panel", cascade="all, delete-orphan", uselist=False
-    )
+    bom: Mapped[Bom | None] = relationship(back_populates="panel", uselist=False, **_CASCADE)
 
     __table_args__ = (
         # Mirrors panel.schema.json length max (transport limit ~3600mm / 12ft).
         CheckConstraint("length >= 1 AND length <= 3700", name="length_range"),
         CheckConstraint("height >= 1", name="height_min"),
-        UniqueConstraint("job_id", "natural_id", name="panel_natural_id_per_job"),
-        Index("ix_panels_job_id", "job_id"),
-        Index("ix_panels_parent_wall_id", "parent_wall_id"),
+        UniqueConstraint("job_id", "natural_id"),
     )
 
 
@@ -250,10 +231,8 @@ class PanelOpening(Base):
         ForeignKey("panels.id", ondelete="CASCADE"), primary_key=True
     )
     opening_id: Mapped[int] = mapped_column(
-        ForeignKey("openings.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("openings.id", ondelete="CASCADE"), primary_key=True, index=True
     )
-
-    __table_args__ = (Index("ix_panel_openings_opening_id", "opening_id"),)
 
 
 class Framing(Base):
@@ -267,10 +246,8 @@ class Framing(Base):
     member_count: Mapped[int] = mapped_column(Integer, nullable=False)
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
 
-    panel: Mapped[Panel] = relationship(back_populates="framing")
-    members: Mapped[list[Member]] = relationship(
-        back_populates="framing", cascade="all, delete-orphan"
-    )
+    panel: Mapped[Panel] = relationship(back_populates="framing", **_RAISE)
+    members: Mapped[list[Member]] = relationship(back_populates="framing", **_CASCADE)
 
     __table_args__ = (CheckConstraint("member_count >= 1", name="member_count_min"),)
 
@@ -280,7 +257,7 @@ class Member(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     framing_panel_id: Mapped[int] = mapped_column(
-        ForeignKey("framings.panel_id", ondelete="CASCADE"), nullable=False
+        ForeignKey("framings.panel_id", ondelete="CASCADE"), nullable=False, index=True
     )
     natural_id: Mapped[str] = mapped_column(String(160), nullable=False)
     type: Mapped[str] = mapped_column(enums.member_type, nullable=False)
@@ -294,12 +271,11 @@ class Member(Base):
     section: Mapped[str] = mapped_column(enums.member_section, nullable=False)
     length: Mapped[float] = mapped_column(Float, nullable=False)
 
-    framing: Mapped[Framing] = relationship(back_populates="members")
+    framing: Mapped[Framing] = relationship(back_populates="members", **_RAISE)
 
     __table_args__ = (
         CheckConstraint("length >= 1", name="length_min"),
-        UniqueConstraint("framing_panel_id", "natural_id", name="member_natural_id_per_framing"),
-        Index("ix_members_framing_panel_id", "framing_panel_id"),
+        UniqueConstraint("framing_panel_id", "natural_id"),
     )
 
 
@@ -315,10 +291,8 @@ class Bom(Base):
     sheathing_area_m2: Mapped[float | None] = mapped_column(Float)
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
 
-    panel: Mapped[Panel] = relationship(back_populates="bom")
-    items: Mapped[list[BomItem]] = relationship(
-        back_populates="bom", cascade="all, delete-orphan"
-    )
+    panel: Mapped[Panel] = relationship(back_populates="bom", **_RAISE)
+    items: Mapped[list[BomItem]] = relationship(back_populates="bom", **_CASCADE)
 
     __table_args__ = (
         CheckConstraint("sheathing_area_m2 IS NULL OR sheathing_area_m2 >= 0", name="area_nonneg"),
@@ -330,18 +304,17 @@ class BomItem(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     bom_panel_id: Mapped[int] = mapped_column(
-        ForeignKey("boms.panel_id", ondelete="CASCADE"), nullable=False
+        ForeignKey("boms.panel_id", ondelete="CASCADE"), nullable=False, index=True
     )
     section: Mapped[str] = mapped_column(enums.member_section, nullable=False)
     count: Mapped[int] = mapped_column(Integer, nullable=False)
     total_length_mm: Mapped[float] = mapped_column(Float, nullable=False)
 
-    bom: Mapped[Bom] = relationship(back_populates="items")
+    bom: Mapped[Bom] = relationship(back_populates="items", **_RAISE)
 
     __table_args__ = (
         CheckConstraint("count >= 1", name="count_min"),
         CheckConstraint("total_length_mm >= 1", name="total_length_min"),
-        Index("ix_bom_items_bom_panel_id", "bom_panel_id"),
     )
 
 
@@ -352,36 +325,36 @@ class Sequence(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     level: Mapped[str] = mapped_column(enums.sequence_level, nullable=False)
     # Set for level='member', NULL for level='panel'.
-    panel_id: Mapped[int | None] = mapped_column(ForeignKey("panels.id", ondelete="CASCADE"))
+    panel_id: Mapped[int | None] = mapped_column(
+        ForeignKey("panels.id", ondelete="CASCADE"), index=True
+    )
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False)
 
-    job: Mapped[Job] = relationship(back_populates="sequences")
-    panel: Mapped[Panel | None] = relationship()
-    steps: Mapped[list[SequenceStep]] = relationship(
-        back_populates="sequence", cascade="all, delete-orphan"
-    )
+    job: Mapped[Job] = relationship(back_populates="sequences", **_RAISE)
+    panel: Mapped[Panel | None] = relationship(**_RAISE)
+    steps: Mapped[list[SequenceStep]] = relationship(back_populates="sequence", **_CASCADE)
 
     __table_args__ = (
         CheckConstraint("(level = 'member') = (panel_id IS NOT NULL)", name="member_has_panel"),
         # Cardinality: exactly one panel sequence per job; one member sequence per panel.
+        # Explicit names: partial unique indexes would otherwise collide with the
+        # single-column indexes on the same leading column.
         Index(
-            "uq_panel_sequence_per_job",
+            "uq_sequences_one_panel_per_job",
             "job_id",
             unique=True,
             postgresql_where=text("level = 'panel'"),
         ),
         Index(
-            "uq_member_sequence_per_panel",
+            "uq_sequences_one_member_per_panel",
             "panel_id",
             unique=True,
             postgresql_where=text("level = 'member'"),
         ),
-        Index("ix_sequences_job_id", "job_id"),
-        Index("ix_sequences_panel_id", "panel_id"),
     )
 
 
@@ -390,18 +363,17 @@ class SequenceStep(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     sequence_id: Mapped[int] = mapped_column(
-        ForeignKey("sequences.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("sequences.id", ondelete="CASCADE"), nullable=False, index=True
     )
     step_order: Mapped[int] = mapped_column(Integer, nullable=False)
     target_id: Mapped[str] = mapped_column(String(160), nullable=False)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
 
-    sequence: Mapped[Sequence] = relationship(back_populates="steps")
+    sequence: Mapped[Sequence] = relationship(back_populates="steps", **_RAISE)
 
     __table_args__ = (
         CheckConstraint("step_order >= 0", name="step_order_nonneg"),
-        UniqueConstraint("sequence_id", "step_order", name="step_order_per_sequence"),
-        Index("ix_sequence_steps_sequence_id", "sequence_id"),
+        UniqueConstraint("sequence_id", "step_order"),
     )
 
 
@@ -416,12 +388,11 @@ class SequenceStepDep(Base):
         ForeignKey("sequence_steps.id", ondelete="CASCADE"), primary_key=True
     )
     predecessor_step_id: Mapped[int] = mapped_column(
-        ForeignKey("sequence_steps.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("sequence_steps.id", ondelete="CASCADE"), primary_key=True, index=True
     )
 
     __table_args__ = (
         CheckConstraint("step_id <> predecessor_step_id", name="no_self_dependency"),
-        Index("ix_sequence_step_deps_predecessor_step_id", "predecessor_step_id"),
     )
 
 
@@ -433,15 +404,13 @@ class RunSkip(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     stage: Mapped[str] = mapped_column(String(32), nullable=False)
     element_id: Mapped[str] = mapped_column(String(160), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
 
-    job: Mapped[Job] = relationship(back_populates="skips")
-
-    __table_args__ = (Index("ix_run_skips_job_id", "job_id"),)
+    job: Mapped[Job] = relationship(back_populates="skips", **_RAISE)
 
 
 class ValidationError(Base):
@@ -451,7 +420,7 @@ class ValidationError(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     job_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     source: Mapped[str] = mapped_column(enums.validation_source, nullable=False)
     stage: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -465,10 +434,10 @@ class ValidationError(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
-    job: Mapped[Job] = relationship(back_populates="validation_errors")
+    job: Mapped[Job] = relationship(back_populates="validation_errors", **_RAISE)
 
     __table_args__ = (
-        Index("ix_validation_errors_job_id", "job_id"),
-        # GET /jobs/{id}/validation-errors?level=error
+        # GET /jobs/{id}/validation-errors?level=error. Explicit name: this composite
+        # shares its leading column with the single-column job_id index above.
         Index("ix_validation_errors_job_id_level", "job_id", "level"),
     )

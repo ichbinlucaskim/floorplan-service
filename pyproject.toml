@@ -12,14 +12,15 @@ requires-python = ">=3.11"
 dependencies = [
     # Wraps the orchestrator; pulls the six upstream packages transitively.
     "floorplan-pipeline",
-    # Persistence layer (Stage 3). No web framework yet; Stage 4 owns that.
-    "SQLAlchemy>=2.0",
+    # Persistence layer (Stage 3, async in Stage 3.5). No web framework yet.
+    # The asyncio extra pulls greenlet, required by SQLAlchemy's async engine.
+    "SQLAlchemy[asyncio]>=2.0",
     "alembic>=1.13",
     "psycopg[binary]>=3.1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-cov", "ruff>=0.4"]
+dev = ["pytest>=8.0", "pytest-cov", "pytest-asyncio>=0.23", "ruff>=0.4"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/floorplan_service"]
@@ -36,3 +37,4 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--tb=short -v"
+asyncio_mode = "auto"

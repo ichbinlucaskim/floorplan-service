@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 08bd0722cf9d
+Revision ID: 477412cfbc26
 Revises: 
-Create Date: 2026-07-21 19:46:42.587738
+Create Date: 2026-07-21 20:29:32.720127
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = '08bd0722cf9d'
+revision: str = '477412cfbc26'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -41,9 +41,9 @@ def upgrade() -> None:
     sa.CheckConstraint('finished_at IS NULL OR finished_at >= created_at', name=op.f('ck_jobs_finish_after_start')),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_jobs'))
     )
-    op.create_index('ix_jobs_created_at', 'jobs', ['created_at'], unique=False)
-    op.create_index('ix_jobs_plan_id', 'jobs', ['plan_id'], unique=False)
-    op.create_index('ix_jobs_status', 'jobs', ['status'], unique=False)
+    op.create_index(op.f('ix_jobs_created_at'), 'jobs', ['created_at'], unique=False)
+    op.create_index(op.f('ix_jobs_plan_id'), 'jobs', ['plan_id'], unique=False)
+    op.create_index(op.f('ix_jobs_status'), 'jobs', ['status'], unique=False)
     op.create_table('artifacts',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('job_id', sa.Uuid(), nullable=False),
@@ -57,9 +57,9 @@ def upgrade() -> None:
     sa.CheckConstraint('byte_size >= 0', name=op.f('ck_artifacts_byte_size_nonneg')),
     sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], name=op.f('fk_artifacts_job_id_jobs'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_artifacts')),
-    sa.UniqueConstraint('job_id', 'kind', name='one_artifact_per_kind')
+    sa.UniqueConstraint('job_id', 'kind', name=op.f('uq_artifacts_job_id'))
     )
-    op.create_index('ix_artifacts_job_id', 'artifacts', ['job_id'], unique=False)
+    op.create_index(op.f('ix_artifacts_job_id'), 'artifacts', ['job_id'], unique=False)
     op.create_table('run_skips',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('job_id', sa.Uuid(), nullable=False),
@@ -69,7 +69,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], name=op.f('fk_run_skips_job_id_jobs'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_run_skips'))
     )
-    op.create_index('ix_run_skips_job_id', 'run_skips', ['job_id'], unique=False)
+    op.create_index(op.f('ix_run_skips_job_id'), 'run_skips', ['job_id'], unique=False)
     op.create_table('validation_errors',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('job_id', sa.Uuid(), nullable=False),
@@ -84,7 +84,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], name=op.f('fk_validation_errors_job_id_jobs'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_validation_errors'))
     )
-    op.create_index('ix_validation_errors_job_id', 'validation_errors', ['job_id'], unique=False)
+    op.create_index(op.f('ix_validation_errors_job_id'), 'validation_errors', ['job_id'], unique=False)
     op.create_index('ix_validation_errors_job_id_level', 'validation_errors', ['job_id', 'level'], unique=False)
     op.create_table('walls',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
@@ -102,9 +102,9 @@ def upgrade() -> None:
     sa.CheckConstraint('thickness >= 1', name=op.f('ck_walls_thickness_min')),
     sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], name=op.f('fk_walls_job_id_jobs'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_walls')),
-    sa.UniqueConstraint('job_id', 'natural_id', name='wall_natural_id_per_job')
+    sa.UniqueConstraint('job_id', 'natural_id', name=op.f('uq_walls_job_id'))
     )
-    op.create_index('ix_walls_job_id', 'walls', ['job_id'], unique=False)
+    op.create_index(op.f('ix_walls_job_id'), 'walls', ['job_id'], unique=False)
     op.create_table('openings',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('job_id', sa.Uuid(), nullable=False),
@@ -122,10 +122,10 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['host_wall_id'], ['walls.id'], name=op.f('fk_openings_host_wall_id_walls'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], name=op.f('fk_openings_job_id_jobs'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_openings')),
-    sa.UniqueConstraint('job_id', 'natural_id', name='opening_natural_id_per_job')
+    sa.UniqueConstraint('job_id', 'natural_id', name=op.f('uq_openings_job_id'))
     )
-    op.create_index('ix_openings_host_wall_id', 'openings', ['host_wall_id'], unique=False)
-    op.create_index('ix_openings_job_id', 'openings', ['job_id'], unique=False)
+    op.create_index(op.f('ix_openings_host_wall_id'), 'openings', ['host_wall_id'], unique=False)
+    op.create_index(op.f('ix_openings_job_id'), 'openings', ['job_id'], unique=False)
     op.create_table('panels',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('job_id', sa.Uuid(), nullable=False),
@@ -145,10 +145,10 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['job_id'], ['jobs.id'], name=op.f('fk_panels_job_id_jobs'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['parent_wall_id'], ['walls.id'], name=op.f('fk_panels_parent_wall_id_walls'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_panels')),
-    sa.UniqueConstraint('job_id', 'natural_id', name='panel_natural_id_per_job')
+    sa.UniqueConstraint('job_id', 'natural_id', name=op.f('uq_panels_job_id'))
     )
-    op.create_index('ix_panels_job_id', 'panels', ['job_id'], unique=False)
-    op.create_index('ix_panels_parent_wall_id', 'panels', ['parent_wall_id'], unique=False)
+    op.create_index(op.f('ix_panels_job_id'), 'panels', ['job_id'], unique=False)
+    op.create_index(op.f('ix_panels_parent_wall_id'), 'panels', ['parent_wall_id'], unique=False)
     op.create_table('boms',
     sa.Column('panel_id', sa.BigInteger(), nullable=False),
     sa.Column('sheathing_area_m2', sa.Float(), nullable=True),
@@ -172,7 +172,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['panel_id'], ['panels.id'], name=op.f('fk_panel_openings_panel_id_panels'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('panel_id', 'opening_id', name=op.f('pk_panel_openings'))
     )
-    op.create_index('ix_panel_openings_opening_id', 'panel_openings', ['opening_id'], unique=False)
+    op.create_index(op.f('ix_panel_openings_opening_id'), 'panel_openings', ['opening_id'], unique=False)
     op.create_table('sequences',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('job_id', sa.Uuid(), nullable=False),
@@ -184,10 +184,10 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['panel_id'], ['panels.id'], name=op.f('fk_sequences_panel_id_panels'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_sequences'))
     )
-    op.create_index('ix_sequences_job_id', 'sequences', ['job_id'], unique=False)
-    op.create_index('ix_sequences_panel_id', 'sequences', ['panel_id'], unique=False)
-    op.create_index('uq_member_sequence_per_panel', 'sequences', ['panel_id'], unique=True, postgresql_where=sa.text("level = 'member'"))
-    op.create_index('uq_panel_sequence_per_job', 'sequences', ['job_id'], unique=True, postgresql_where=sa.text("level = 'panel'"))
+    op.create_index(op.f('ix_sequences_job_id'), 'sequences', ['job_id'], unique=False)
+    op.create_index(op.f('ix_sequences_panel_id'), 'sequences', ['panel_id'], unique=False)
+    op.create_index('uq_sequences_one_member_per_panel', 'sequences', ['panel_id'], unique=True, postgresql_where=sa.text("level = 'member'"))
+    op.create_index('uq_sequences_one_panel_per_job', 'sequences', ['job_id'], unique=True, postgresql_where=sa.text("level = 'panel'"))
     op.create_table('bom_items',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('bom_panel_id', sa.BigInteger(), nullable=False),
@@ -199,7 +199,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['bom_panel_id'], ['boms.panel_id'], name=op.f('fk_bom_items_bom_panel_id_boms'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_bom_items'))
     )
-    op.create_index('ix_bom_items_bom_panel_id', 'bom_items', ['bom_panel_id'], unique=False)
+    op.create_index(op.f('ix_bom_items_bom_panel_id'), 'bom_items', ['bom_panel_id'], unique=False)
     op.create_table('members',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('framing_panel_id', sa.BigInteger(), nullable=False),
@@ -217,9 +217,9 @@ def upgrade() -> None:
     sa.CheckConstraint('length >= 1', name=op.f('ck_members_length_min')),
     sa.ForeignKeyConstraint(['framing_panel_id'], ['framings.panel_id'], name=op.f('fk_members_framing_panel_id_framings'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_members')),
-    sa.UniqueConstraint('framing_panel_id', 'natural_id', name='member_natural_id_per_framing')
+    sa.UniqueConstraint('framing_panel_id', 'natural_id', name=op.f('uq_members_framing_panel_id'))
     )
-    op.create_index('ix_members_framing_panel_id', 'members', ['framing_panel_id'], unique=False)
+    op.create_index(op.f('ix_members_framing_panel_id'), 'members', ['framing_panel_id'], unique=False)
     op.create_table('sequence_steps',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('sequence_id', sa.BigInteger(), nullable=False),
@@ -229,9 +229,9 @@ def upgrade() -> None:
     sa.CheckConstraint('step_order >= 0', name=op.f('ck_sequence_steps_step_order_nonneg')),
     sa.ForeignKeyConstraint(['sequence_id'], ['sequences.id'], name=op.f('fk_sequence_steps_sequence_id_sequences'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_sequence_steps')),
-    sa.UniqueConstraint('sequence_id', 'step_order', name='step_order_per_sequence')
+    sa.UniqueConstraint('sequence_id', 'step_order', name=op.f('uq_sequence_steps_sequence_id'))
     )
-    op.create_index('ix_sequence_steps_sequence_id', 'sequence_steps', ['sequence_id'], unique=False)
+    op.create_index(op.f('ix_sequence_steps_sequence_id'), 'sequence_steps', ['sequence_id'], unique=False)
     op.create_table('sequence_step_deps',
     sa.Column('step_id', sa.BigInteger(), nullable=False),
     sa.Column('predecessor_step_id', sa.BigInteger(), nullable=False),
@@ -240,53 +240,53 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['step_id'], ['sequence_steps.id'], name=op.f('fk_sequence_step_deps_step_id_sequence_steps'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('step_id', 'predecessor_step_id', name=op.f('pk_sequence_step_deps'))
     )
-    op.create_index('ix_sequence_step_deps_predecessor_step_id', 'sequence_step_deps', ['predecessor_step_id'], unique=False)
+    op.create_index(op.f('ix_sequence_step_deps_predecessor_step_id'), 'sequence_step_deps', ['predecessor_step_id'], unique=False)
     # ### end Alembic commands ###
 
 
 def downgrade() -> None:
     """Downgrade schema."""
     # ### commands auto generated by Alembic - please adjust! ###
-    op.drop_index('ix_sequence_step_deps_predecessor_step_id', table_name='sequence_step_deps')
+    op.drop_index(op.f('ix_sequence_step_deps_predecessor_step_id'), table_name='sequence_step_deps')
     op.drop_table('sequence_step_deps')
-    op.drop_index('ix_sequence_steps_sequence_id', table_name='sequence_steps')
+    op.drop_index(op.f('ix_sequence_steps_sequence_id'), table_name='sequence_steps')
     op.drop_table('sequence_steps')
-    op.drop_index('ix_members_framing_panel_id', table_name='members')
+    op.drop_index(op.f('ix_members_framing_panel_id'), table_name='members')
     op.drop_table('members')
-    op.drop_index('ix_bom_items_bom_panel_id', table_name='bom_items')
+    op.drop_index(op.f('ix_bom_items_bom_panel_id'), table_name='bom_items')
     op.drop_table('bom_items')
-    op.drop_index('uq_panel_sequence_per_job', table_name='sequences', postgresql_where=sa.text("level = 'panel'"))
-    op.drop_index('uq_member_sequence_per_panel', table_name='sequences', postgresql_where=sa.text("level = 'member'"))
-    op.drop_index('ix_sequences_panel_id', table_name='sequences')
-    op.drop_index('ix_sequences_job_id', table_name='sequences')
+    op.drop_index('uq_sequences_one_panel_per_job', table_name='sequences', postgresql_where=sa.text("level = 'panel'"))
+    op.drop_index('uq_sequences_one_member_per_panel', table_name='sequences', postgresql_where=sa.text("level = 'member'"))
+    op.drop_index(op.f('ix_sequences_panel_id'), table_name='sequences')
+    op.drop_index(op.f('ix_sequences_job_id'), table_name='sequences')
     op.drop_table('sequences')
-    op.drop_index('ix_panel_openings_opening_id', table_name='panel_openings')
+    op.drop_index(op.f('ix_panel_openings_opening_id'), table_name='panel_openings')
     op.drop_table('panel_openings')
     op.drop_table('framings')
     op.drop_table('boms')
-    op.drop_index('ix_panels_parent_wall_id', table_name='panels')
-    op.drop_index('ix_panels_job_id', table_name='panels')
+    op.drop_index(op.f('ix_panels_parent_wall_id'), table_name='panels')
+    op.drop_index(op.f('ix_panels_job_id'), table_name='panels')
     op.drop_table('panels')
-    op.drop_index('ix_openings_job_id', table_name='openings')
-    op.drop_index('ix_openings_host_wall_id', table_name='openings')
+    op.drop_index(op.f('ix_openings_job_id'), table_name='openings')
+    op.drop_index(op.f('ix_openings_host_wall_id'), table_name='openings')
     op.drop_table('openings')
-    op.drop_index('ix_walls_job_id', table_name='walls')
+    op.drop_index(op.f('ix_walls_job_id'), table_name='walls')
     op.drop_table('walls')
     op.drop_index('ix_validation_errors_job_id_level', table_name='validation_errors')
-    op.drop_index('ix_validation_errors_job_id', table_name='validation_errors')
+    op.drop_index(op.f('ix_validation_errors_job_id'), table_name='validation_errors')
     op.drop_table('validation_errors')
-    op.drop_index('ix_run_skips_job_id', table_name='run_skips')
+    op.drop_index(op.f('ix_run_skips_job_id'), table_name='run_skips')
     op.drop_table('run_skips')
-    op.drop_index('ix_artifacts_job_id', table_name='artifacts')
+    op.drop_index(op.f('ix_artifacts_job_id'), table_name='artifacts')
     op.drop_table('artifacts')
-    op.drop_index('ix_jobs_status', table_name='jobs')
-    op.drop_index('ix_jobs_plan_id', table_name='jobs')
-    op.drop_index('ix_jobs_created_at', table_name='jobs')
+    op.drop_index(op.f('ix_jobs_status'), table_name='jobs')
+    op.drop_index(op.f('ix_jobs_plan_id'), table_name='jobs')
+    op.drop_index(op.f('ix_jobs_created_at'), table_name='jobs')
     op.drop_table('jobs')
     # ### end Alembic commands ###
 
-    # Native enum types are created implicitly when their tables are created, but
-    # drop_table does not drop them. Drop them explicitly so downgrade is a true
+    # Native enum types are created implicitly with their tables, but drop_table does
+    # not drop them; autogenerate does not emit these. Drop them so downgrade is a true
     # reverse of upgrade and a re-upgrade does not hit "type already exists".
     for enum_name in (
         'job_status', 'input_kind', 'artifact_kind', 'artifact_format',

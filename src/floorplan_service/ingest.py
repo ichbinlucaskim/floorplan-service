@@ -28,7 +28,7 @@ from aec_schema import (
     validate_sequence,
     validate_wall,
 )
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db import models
 
@@ -101,7 +101,7 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _project_artifacts_table(session: Session, job: models.Job, out_dir: Path) -> None:
+def _project_artifacts_table(session: AsyncSession, job: models.Job, out_dir: Path) -> None:
     """One ``artifacts`` row per file written (bytes authoritative on disk)."""
     for fname, (kind, fmt) in _JSON_ARTIFACTS.items():
         path = out_dir / fname
@@ -128,7 +128,7 @@ def _project_artifacts_table(session: Session, job: models.Job, out_dir: Path) -
             )
 
 
-def project_run(session: Session, job: models.Job, out_dir: Path, summary: dict) -> None:
+async def project_run(session: AsyncSession, job: models.Job, out_dir: Path, summary: dict) -> None:
     """Validate a run's artifacts, then project them into the read-model.
 
     THE GATE: ``validate_artifacts`` runs first and raises on any contract failure,
@@ -215,9 +215,9 @@ def project_run(session: Session, job: models.Job, out_dir: Path, summary: dict)
 
     # Sequences: one panel-level per job, one member-level per panel.
     if artifacts.panel_sequence is not None:
-        _project_sequence(session, job, artifacts.panel_sequence, panel=None)
+        await _project_sequence(session, job, artifacts.panel_sequence, panel=None)
     for pid, seq in artifacts.member_sequences.items():
-        _project_sequence(session, job, seq, panel=panels_by_id.get(pid))
+        await _project_sequence(session, job, seq, panel=panels_by_id.get(pid))
 
     # Skip records + artifact file references.
     for skip in summary.get("skips", []):
@@ -236,8 +236,8 @@ def project_run(session: Session, job: models.Job, out_dir: Path, summary: dict)
     job.framing_members_count = summary.get("framing_members")
 
 
-def _project_sequence(
-    session: Session, job: models.Job, seq: dict, *, panel: models.Panel | None
+async def _project_sequence(
+    session: AsyncSession, job: models.Job, seq: dict, *, panel: models.Panel | None
 ) -> None:
     sequence = models.Sequence(
         job=job, level=seq["level"], panel=panel, schema_version=seq["schema_version"]
@@ -251,7 +251,7 @@ def _project_sequence(
         steps_by_target[s["target_id"]] = step
         session.add(step)
     # Flush so the steps get their ids before we wire the self-referential edges.
-    session.flush()
+    await session.flush()
     # DAG edges: resolve depends_on target ids to in-sequence step rows. aec-schema
     # does not enforce referential integrity of depends_on, so unresolved ids (none
     # here) are skipped rather than invented.

@@ -1,61 +1,66 @@
-"""Shared test fixtures.
+"""Shared test fixtures (async).
 
 The database tests require a real Postgres, reached via DATABASE_URL. When it is
-unset (e.g. a bare `pytest` with no database), the db fixtures skip, so the smoke
-tests still run. CI sets DATABASE_URL to its Postgres service container.
+unset the db fixtures skip, so the smoke tests still run. CI sets DATABASE_URL to
+its Postgres service container.
 
 The schema is created by running the Alembic migrations (not metadata.create_all),
-so the tests exercise the same migration path a deployment uses.
+so the tests exercise the same migration path a deployment uses. Migrations run in a
+sync fixture via Alembic's command API (which drives the async env internally); the
+session fixtures are async (SQLAlchemy 2.0 asyncio), one AsyncSession per test.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 from alembic.config import Config
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from alembic import command
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _database_url() -> str | None:
-    return os.environ.get("DATABASE_URL")
-
-
 @pytest.fixture(scope="session")
-def migrated_engine():
-    url = _database_url()
+def database_url() -> str:
+    url = os.environ.get("DATABASE_URL")
     if not url:
         pytest.skip("DATABASE_URL not set; skipping Postgres-backed tests")
-    engine = create_engine(url, future=True)
-
-    # Schema from migrations: reset to base, then upgrade to head.
+    # Schema from migrations: reset to base, then upgrade to head. command.* is sync
+    # and drives the async env.py internally, so this stays a plain sync fixture.
     cfg = Config(str(SERVICE_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(SERVICE_ROOT / "alembic"))
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
-
-    yield engine
-    engine.dispose()
+    return url
 
 
-@pytest.fixture
-def session(migrated_engine) -> Session:
-    """A session per test, with all tables truncated afterwards for isolation."""
-    factory = sessionmaker(bind=migrated_engine, expire_on_commit=False, future=True)
+@pytest_asyncio.fixture
+async def engine(database_url):
+    eng = create_async_engine(database_url)
+    yield eng
+    await eng.dispose()
+
+
+@pytest_asyncio.fixture
+async def session(engine) -> AsyncSession:
+    """One AsyncSession per test (never shared across concurrent tasks), with all
+    tables truncated afterwards for isolation."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
     db = factory()
     try:
         yield db
     finally:
-        db.rollback()
-        db.close()
+        await db.rollback()
+        await db.close()
         # Everything cascades from jobs, so one TRUNCATE clears the projection.
-        with migrated_engine.begin() as conn:
-            conn.execute(text("TRUNCATE jobs RESTART IDENTITY CASCADE"))
+        async with engine.begin() as conn:
+            await conn.execute(text("TRUNCATE jobs RESTART IDENTITY CASCADE"))
 
 
 def _find_input_rooms() -> Path | None:
@@ -68,9 +73,8 @@ def _find_input_rooms() -> Path | None:
 @pytest.fixture(scope="module")
 def pristine_run(tmp_path_factory):
     """Run the real pipeline once for the committed synthetic plan (pipeline-000) and
-    return (out_dir, summary). Skips if the sibling input is unavailable."""
-    import json
-
+    return (out_dir, summary). The pipeline is synchronous, so this stays a sync
+    fixture. Skips if the sibling input is unavailable."""
     from floorplan_pipeline import PipelineConfig, run_pipeline
 
     rooms_path = _find_input_rooms()
