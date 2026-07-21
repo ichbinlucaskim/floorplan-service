@@ -1,0 +1,113 @@
+name: CI
+
+# Polyrepo CI: floorplan-service wraps floorplan-pipeline, which imports the five
+# component repos over the aec-schema contract. CI recreates the local
+# side-by-side layout by checking out this repo plus every upstream sibling into
+# sibling paths, then installs them editable and runs the suite. Same pattern and
+# pinning policy as floorplan-pipeline (see aec-schema ADR: Option A + pinned
+# contract).
+#
+# Pinning policy:
+#   - aec-schema is the stable contract -> pinned to tag v0.1.0.
+#   - the component repos and floorplan-pipeline still move -> tracked at main for
+#     now (they will get pinned once tagged; see ADR follow-ups).
+# Public repos -> no PAT needed for the sibling checkouts.
+#
+# Database and web dependencies (and the Postgres service container) are added in
+# later stages; this workflow currently proves the package installs, imports,
+# lints, and tests within the polyrepo wiring.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout floorplan-service
+        uses: actions/checkout@v4
+        with:
+          path: floorplan-service
+
+      - name: Checkout aec-schema contract (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: ichbinlucaskim/aec-schema
+          ref: v0.1.0
+          path: aec-schema
+
+      - name: Checkout wall-extract
+        uses: actions/checkout@v4
+        with:
+          repository: ichbinlucaskim/wall-extract
+          ref: main
+          path: wall-extract
+
+      - name: Checkout panel-decompose
+        uses: actions/checkout@v4
+        with:
+          repository: ichbinlucaskim/panel-decompose
+          ref: main
+          path: panel-decompose
+
+      - name: Checkout framing-synth
+        uses: actions/checkout@v4
+        with:
+          repository: ichbinlucaskim/framing-synth
+          ref: main
+          path: framing-synth
+
+      - name: Checkout assembly-sequence
+        uses: actions/checkout@v4
+        with:
+          repository: ichbinlucaskim/assembly-sequence
+          ref: main
+          path: assembly-sequence
+
+      - name: Checkout aec-ifc-export
+        uses: actions/checkout@v4
+        with:
+          repository: ichbinlucaskim/aec-ifc-export
+          ref: main
+          path: aec-ifc-export
+
+      - name: Checkout floorplan-pipeline
+        uses: actions/checkout@v4
+        with:
+          repository: ichbinlucaskim/floorplan-pipeline
+          ref: main
+          path: floorplan-pipeline
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # Order matters: aec-schema is not on PyPI, so the editable contract must be
+      # installed first; the components and floorplan-pipeline resolve against the
+      # editable installs already in the env, then this package last.
+      - name: Install upstream repos (editable) + this package
+        working-directory: floorplan-service
+        run: |
+          pip install -e ../aec-schema
+          pip install -e ../wall-extract
+          pip install -e ../panel-decompose
+          pip install -e ../framing-synth
+          pip install -e ../assembly-sequence
+          pip install -e ../aec-ifc-export
+          pip install -e ../floorplan-pipeline
+          pip install -e ".[dev]"
+
+      - name: Lint
+        working-directory: floorplan-service
+        run: ruff check src/ tests/
+
+      - name: Test
+        working-directory: floorplan-service
+        run: python -m pytest tests/ -v
