@@ -67,15 +67,34 @@ already paid across this portfolio and is worth the isolation.
 
 ## Status
 
-Scaffold. The package installs, imports, lints, and runs a real (currently
-smoke-only) test suite in CI using the same pinned-sibling checkout pattern as
-`floorplan-pipeline`. Later stages add:
+Persistence layer implemented (Stage 3). The package has:
 
-- the PostgreSQL schema and SQLAlchemy models (a normalized projection of the
-  artifacts, plus `jobs`, `artifacts`, `run_skips`, `validation_errors`),
-- Alembic migrations,
+- a PostgreSQL relational read-model (SQLAlchemy 2.0 models) of the pipeline's
+  validated artifacts: `jobs`, `artifacts` (file ref + sha256), `run_skips`,
+  `validation_errors`, the normalized wall / opening / panel / member projection,
+  and the assembly-sequence DAG edge table. The hierarchical artifact ids become
+  real foreign keys; domain enums are derived from the aec-schema contracts.
+- Alembic migrations (versioned, reversible).
+- an ingestion path that projects a completed run into the read-model, gated on
+  aec-schema validation (a run whose artifact fails validation is never projected).
+- tests against a real Postgres, and CI with a Postgres service container.
+
+Still to come:
+
 - the FastAPI application (`POST /jobs`, `GET /jobs/{id}`, retry, `/health`),
 - structured logging with a per-job correlation id.
+
+### Running the tests locally
+
+```
+docker run -d --name pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=floorplan_test -p 5432:5432 postgres:16
+export DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/floorplan_test
+make setup
+python -m alembic upgrade head
+make test
+```
+
+Without `DATABASE_URL` the database tests skip and only the smoke tests run.
 
 Design decisions are recorded in [`docs/decisions.md`](docs/decisions.md).
 

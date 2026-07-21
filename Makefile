@@ -1,4 +1,4 @@
-.PHONY: setup test lint clean
+.PHONY: setup test lint migrate clean
 
 # floorplan-service wraps floorplan-pipeline, which imports the five component
 # repos over the aec-schema contract. Install the contract first (it is not on
@@ -18,6 +18,10 @@ test:
 
 lint:
 	ruff check src/ tests/
+
+# Apply migrations. Requires DATABASE_URL (see README).
+migrate:
+	python -m alembic upgrade head
 
 clean:
 	rm -rf __pycache__ src/floorplan_service/__pycache__ tests/__pycache__ \
