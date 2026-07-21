@@ -198,6 +198,17 @@ edge (`step_id`, `predecessor_step_id`). With the target table in the FK name, t
 `fk_sequence_step_deps_step_id_sequence_steps`, and
 `fk_sequence_step_deps_predecessor_step_id_sequence_steps` - each name identifies its target.
 
+**Naming side effect on composite unique constraints (partial names).** O2's `uq` template,
+`uq_%(table_name)s_%(column_0_name)s`, renders only the first column. Our per-job natural-id
+uniqueness constraints are composite (`(job_id, natural_id)`), so they render as `uq_walls_job_id`,
+`uq_openings_job_id`, `uq_panels_job_id`, and so on - names that, read alone, look like "job_id is
+unique" even though the enforced constraint is on the pair. The constraint semantics are correct
+and unchanged; only the rendered name is partial, and this is the direct result of following O2's
+standard template, not a defect. O1 documents multi-column tokens that render every column -
+`%(column_0N_name)s` (no separator), `%(column_0_N_name)s` (underscore-separated), and
+`%(referred_column_0_N_name)s` for referred columns (verified against O1) - which remain available
+if these names later prove confusing.
+
 ### AsyncSession and expire_on_commit=False (O3)
 
 The engine is `create_async_engine(...)` and the factory `async_sessionmaker(engine,
